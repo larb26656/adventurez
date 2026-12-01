@@ -1,0 +1,42 @@
+---
+title: เปลี่ยน Bitbucket Cloud SSH remote เป็น ssh.bitbucket.org
+description: แก้ Git fetch และ push หลัง Bitbucket Cloud ย้าย SSH จาก bitbucket.org ไป ssh.bitbucket.org พร้อมตรวจสอบ host key และ CI/CD
+tags: [Bitbucket, Git, SSH]
+publishedAt: "2026-12-01"
+---
+
+Bitbucket Cloud ย้าย SSH จาก `bitbucket.org` ไป `ssh.bitbucket.org` หาก Git remote ยังใช้ hostname เดิม คำสั่งอย่าง `clone`, `fetch`, `pull` และ `push` ผ่าน SSH อาจเชื่อมต่อไม่ได้ ส่วน HTTPS URL ไม่ได้รับผลกระทบ
+
+Atlassian ขยายช่วงผ่อนผันถึง **10 ธันวาคม 2026** แต่มีการหยุด SSH บน hostname เดิมเป็นช่วง ๆ ตั้งแต่ 12 พฤศจิกายน 2026 จึงควรปรับก่อนวันสิ้นสุด ([ประกาศของ Atlassian](https://community.atlassian.com/forums/discussion/3234032/upcoming-change-to-bitbucket-cloud-ssh-access-move-from-bitbucket-org-to-ssh-bitbucket-org))
+
+## ตรวจสอบและเปลี่ยน remote
+
+เข้า directory ของ repository แล้วดู URL สำหรับ fetch และ push:
+
+```bash
+git remote -v
+```
+
+ตัวอย่าง remote เดิม `git@bitbucket.org:my-workspace/my-repo.git` ให้เปลี่ยน hostname โดยคง workspace และชื่อ repository เดิม:
+
+```bash
+git remote set-url origin git@ssh.bitbucket.org:my-workspace/my-repo.git
+git remote -v
+```
+
+แทน `origin` ด้วยชื่อ remote ที่ต้องการ หากมีหลาย remote ให้ตรวจและแก้แต่ละรายการ ถ้ามี push URL แยกจาก fetch URL ให้เปลี่ยน push URL ด้วย `git remote set-url --push origin <new-push-url>` โดยใส่ URL จริงแทน placeholder
+
+## ตรวจสอบ host key และการเชื่อมต่อ
+
+```bash
+ssh -T git@ssh.bitbucket.org
+git fetch origin
+```
+
+เมื่อเชื่อมต่อ hostname ใหม่ครั้งแรก SSH อาจขอให้ยืนยัน host key ตรวจ fingerprint กับ [ค่าที่ Atlassian ประกาศ](https://community.atlassian.com/forums/discussion/3234032/upcoming-change-to-bitbucket-cloud-ssh-access-move-from-bitbucket-org-to-ssh-bitbucket-org) ก่อนตอบ `yes` หาก fingerprint ไม่ตรง อย่ายอมรับ key จนกว่าจะตรวจสอบสาเหตุแล้ว
+
+Bitbucket ไม่ให้ shell แบบ interactive ดังนั้นข้อความที่บอกว่า shell access ถูกปิดไม่ได้แปลว่า authentication ล้มเหลว ให้ดูข้อความ authentication และตรวจด้วย `git fetch` อีกครั้ง หาก fetch ไม่ผ่าน ให้ตรวจ SSH key และสิทธิ์เข้าถึง repository
+
+## ตรวจระบบอื่นที่ใช้ SSH
+
+ค้นหา URL เดิมใน CI/CD, deployment script, build server และระบบ mirror แล้วเปลี่ยนเป็น hostname ใหม่ รวมถึงตรวจ SSH host key ใน environment เหล่านั้น หาก firewall จำกัด outbound SSH ให้ allowlist `ssh.bitbucket.org` บน port 22 ตาม [คำแนะนำของ Atlassian](https://community.atlassian.com/forums/discussion/3234032/upcoming-change-to-bitbucket-cloud-ssh-access-move-from-bitbucket-org-to-ssh-bitbucket-org)
