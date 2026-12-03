@@ -1,0 +1,68 @@
+---
+title: ทำงานหลาย Branch พร้อมกันด้วย Git Worktree
+description: ใช้ Git worktree แยก directory สำหรับแก้ hotfix หรือ review อีก branch โดยไม่ต้องสลับ branch ใน directory ที่กำลังทำงาน
+tags: [Git]
+publishedAt: "2026-12-03"
+---
+
+เมื่อกำลังแก้ feature อยู่และต้องไปแก้ hotfix หรือ review อีก branch การสลับ branch ใน directory เดิมอาจติดไฟล์ที่ยังแก้ไม่เสร็จ แทนที่จะ stash งานไว้ เราสามารถใช้ `git worktree` สร้าง directory อีกชุดที่เชื่อมกับ repository เดิมได้
+
+แต่ละ worktree มีไฟล์และสถานะการ checkout ของตัวเอง แต่ใช้ repository และ branch ร่วมกัน ตัวอย่างต่อไปนี้รันจาก directory ของ repository เดิม
+
+## สร้าง worktree สำหรับ hotfix
+
+ตรวจสอบสถานะและ worktree ที่มีอยู่ก่อน
+
+```bash
+git status --short
+git worktree list
+```
+
+สมมติว่า local branch `main` อยู่ใน commit ที่ต้องการใช้เป็นฐาน สร้าง branch `hotfix/login` และ directory ข้าง repository เดิมด้วยคำสั่ง
+
+```bash
+git worktree add -b hotfix/login ../project-hotfix main
+cd ../project-hotfix
+git status
+```
+
+เปลี่ยนชื่อ branch และ path ให้ตรงกับงานของตัวเอง โดย path ปลายทางต้องว่างหรือยังไม่มีอยู่ คำสั่งนี้สร้าง branch จาก `main` ในเครื่อง หากต้องการใช้ commit ล่าสุดจาก remote ให้ fetch และตรวจสอบฐานที่ต้องการก่อน
+
+ตอนนี้สามารถแก้ไฟล์และ commit ใน directory ใหม่นี้ได้ตามปกติ ส่วนไฟล์ที่ยังไม่ได้ commit ใน worktree เดิมยังอยู่ที่เดิม และไม่ได้ถูกคัดลอกมาด้วย ไฟล์ที่ Git ไม่ติดตาม เช่น `.env` หรือ dependencies อาจต้องตั้งค่าแยกตามความเหมาะสม
+
+## ใช้ branch ที่มีอยู่แล้ว
+
+หาก branch มีอยู่ในเครื่องแล้วและไม่ได้ checkout อยู่ใน worktree อื่น ให้ระบุชื่อ branch แทนการใช้ `-b`
+
+```bash
+git worktree add ../project-review feature/login
+```
+
+Git จะปฏิเสธการ checkout branch เดียวกันในหลาย worktree ตามค่าเริ่มต้น ใช้ `git worktree list` เพื่อดูว่า branch นั้นเปิดอยู่ที่ไหน แล้วเข้าไปทำงานใน directory นั้น หรือสร้าง branch ใหม่จาก commit ที่ต้องการ หากต้องการเพียงตรวจสอบ commit โดยไม่ checkout branch ให้ใช้ detached HEAD:
+
+```bash
+git worktree add --detach ../project-review main
+```
+
+commit ที่สร้างใน detached HEAD ไม่ได้อยู่บน branch โดยอัตโนมัติ หากต้องการเก็บงานไว้บน branch ให้สร้าง branch ก่อนออกจาก worktree
+
+## ลบ worktree เมื่อใช้งานเสร็จ
+
+ตรวจสอบและจัดการไฟล์ที่ยังไม่ได้ commit ใน worktree นั้นก่อน จากนั้นกลับไปที่ repository เดิมและลบ worktree
+
+```bash
+cd ../project
+git worktree remove ../project-hotfix
+git worktree list
+```
+
+เปลี่ยน `../project` ให้เป็น path ของ repository เดิม คำสั่ง `remove` จะปฏิเสธ worktree ที่ยังมีการเปลี่ยนแปลงที่ไม่ได้จัดการตามค่าเริ่มต้น การลบ worktree ไม่ได้ลบ branch หากไม่ต้องการ branch แล้ว ให้ตรวจสอบว่า merge หรือเก็บงานไว้เรียบร้อยก่อนใช้ `git branch -d hotfix/login`
+
+หาก directory ถูกลบไปแล้วโดยไม่ได้ใช้ `git worktree remove` ให้ตรวจสอบรายการที่ Git จะล้างก่อน แล้วจึงล้างข้อมูลอ้างอิงที่ค้างอยู่
+
+```bash
+git worktree prune --dry-run --verbose
+git worktree prune --verbose
+```
+
+ดูรายละเอียดเพิ่มเติมได้ที่ [Git documentation: git-worktree](https://git-scm.com/docs/git-worktree)
