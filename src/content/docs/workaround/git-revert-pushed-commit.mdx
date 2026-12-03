@@ -1,0 +1,51 @@
+---
+title: ย้อนการเปลี่ยนแปลงของ Git commit ที่ push แล้ว
+description: ใช้ git revert เพื่อย้อน commit ที่ push แล้ว พร้อมแก้ conflict และ push commit ใหม่
+tags: [Git]
+publishedAt: "2026-12-03"
+---
+
+เมื่อ push commit ที่ต้องการย้อนไปยัง branch ที่ใช้ร่วมกันแล้ว ใช้ `git revert` เพื่อสร้าง commit ใหม่ที่ย้อนการเปลี่ยนแปลงของ commit นั้น โดยเก็บประวัติเดิมไว้ วิธีนี้เหมาะกับการแก้ commit ที่เผยแพร่แล้วและไม่ต้องเขียนประวัติของ branch ใหม่
+
+## ตรวจสอบ commit
+
+เข้า repository และ branch ที่ต้องการแก้ ตรวจสอบว่าไม่มีงานที่ยังไม่ได้ commit แล้วดูประวัติและรายละเอียดของ commit:
+
+```bash
+git status
+git log --oneline
+git show <commit-hash>
+```
+
+แทน `<commit-hash>` ด้วย hash ของ commit ที่ต้องการย้อน ตรวจสอบ branch และการเปลี่ยนแปลงให้แน่ใจก่อนดำเนินการ
+
+## Revert และ push
+
+สำหรับ commit ปกติที่ไม่ใช่ merge commit ให้รัน:
+
+```bash
+git revert <commit-hash>
+```
+
+Git อาจเปิด editor ให้ยืนยันข้อความ commit เมื่อบันทึกและปิด editor แล้ว ให้ตรวจผลและ push branch ปัจจุบันไปยัง remote:
+
+```bash
+git show --stat HEAD
+git push origin HEAD
+```
+
+เปลี่ยน `origin` หากใช้ remote ชื่ออื่น และทำตามขั้นตอน pull request ของทีมถ้า branch ปลายทางไม่รับ push โดยตรง
+
+## เมื่อเกิด conflict
+
+ถ้า revert หยุดเพราะ conflict ให้ดูไฟล์ที่มีปัญหา แก้ conflict ในไฟล์ แล้ว stage และทำ revert ต่อ:
+
+```bash
+git status
+git add <resolved-file>
+git revert --continue
+```
+
+ทำซ้ำกับทุกไฟล์ที่มี conflict ก่อนรัน `--continue` หากต้องการยกเลิก revert ที่กำลังดำเนินการ ใช้ `git revert --abort` จากนั้นตรวจผลและ push ตามขั้นตอนข้างต้น
+
+`git revert` ไม่ได้ลบ commit เดิมออกจาก history หาก commit มี secret ให้ถือว่า secret นั้นรั่วแล้วและรีบ revoke หรือ rotate เพราะการ revert ไม่ได้ลบ secret ออกจาก history
