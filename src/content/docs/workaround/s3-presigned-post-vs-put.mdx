@@ -1,0 +1,174 @@
+---
+title: อัปโหลดตรงจากเบราว์เซอร์ด้วย S3 Presigned POST หรือ PUT
+description: เทียบ Presigned PUT กับ POST สำหรับให้อัปโหลดไฟล์เข้า S3 ตรงจากเบราว์เซอร์ รวมการจำกัดขนาดไฟล์และ Content-Type
+tags: [AWS, S3]
+publishedAt: "2026-12-10"
+---
+
+เบราว์เซอร์อัปโหลดเข้า bucket ได้โดยไม่ต้องถือ AWS credentials ถ้า server เซ็นคำขอให้ก่อน สองแบบที่ใช้บ่อยคือ Presigned PUT (`getSignedUrl` กับ `PutObjectCommand`) และ Presigned POST (`createPresignedPost`)
+
+PUT เซ็น HTTP method, object key, เวลาหมดอายุ และ header ที่อยู่ในลายเซ็น แล้ว client ส่งไบต์ของไฟล์เป็น body. POST ส่ง policy เป็น JSON (`expiration` กับ `conditions`) แบบ base64 ในฟิลด์ `policy` แล้วเซ็นด้วย SigV4 เป็น `x-amz-signature`. ชื่อฟิลด์เหล่านี้ไม่สนตัวพิมพ์. S3 เทียบทุกฟิลด์ในฟอร์มกับ conditions: ฟิลด์ที่ไม่มี condition จะไม่ผ่าน ยกเว้น `x-amz-signature`, `file`, `policy` และชื่อที่ขึ้นต้น `x-ignore-`. ค่าที่ไม่ตรง condition ก็ไม่ผ่าน. S3 ตอบ `InvalidPolicyDocument`
+
+## เทียบ PUT กับ POST
+
+| | Presigned PUT | Presigned POST |
+| --- | --- | --- |
+| ขนาด | ไม่มีช่วง min-max. `content-length-range` มีใน POST policy เท่านั้น. เซ็น `Content-Length` ได้แค่จำนวนไบต์เดียว | `["content-length-range", min, max]` หน่วยเป็นไบต์ |
+| Content-Type | ได้เมื่อ header อยู่ในลายเซ็น. SDK นี้ไม่เซ็น `content-type` เป็นค่าเริ่มต้น ต้องใส่ `signableHeaders`. ค่าไม่ตรงได้ `SignatureDoesNotMatch` | ใส่ค่าใน `Fields` เพื่อส่งกลับให้ client. SDK เพิ่ม exact condition ให้เอง |
+| คำขอ | `PUT` พร้อม raw body ไปที่ presigned URL | `POST` แบบ `multipart/form-data` ไปที่ URL ของ bucket. แนบ `fields` ก่อน แล้วค่อยแนบ `file` ท้ายสุด |
+| ไฟล์ใหญ่ | `PutObject` ครั้งเดียวได้ถึง 5 GB. ใหญ่กว่านั้นใช้ multipart upload API ซึ่งคนละอย่างกับ form | อัปโหลดครั้งเดียวในฟอร์ม. ข้อมูลฟอร์มนอกตัวไฟล์ต้องไม่เกิน 20 KB. ไฟล์ที่เกินคำขอเดียวใช้ multipart upload API |
+| ใช้เมื่อ | รู้ object key แล้ว และไม่ต้องจำกัดช่วงขนาด | ต้องจำกัดขนาด, ล็อก prefix ของ key, หรือล็อกค่าในฟอร์ม |
+
+แทน placeholder ใน `<...>` ก่อนใช้งาน. region ของ client ต้องตรงกับ region ของ bucket
+
+## Presigned PUT
+
+ลายเซ็นครอบคลุม method `PUT`, key, อายุของ URL และ signed headers. `host` ถูกเซ็นเสมอ. ไม่มีตัวกำหนดช่วงขนาดไฟล์
+
+### 1. สร้าง URL บน server
+
+```typescript
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+// WHEN_REQUIRED กันไม่ให้ SDK ฝัง checksum ของ body ว่างลง query ตอน presign
+// ค่าเริ่มต้น WHEN_SUPPORTED ใส่ x-amz-checksum-crc32 ของ body ว่าง
+// แล้วไฟล์จริงจากเบราว์เซอร์ไม่ตรงกับค่าที่เซ็นไว้
+const client = new S3Client({
+  region: "<region>",
+  requestChecksumCalculation: "WHEN_REQUIRED",
+});
+
+// expiresIn เป็นวินาที. ค่าเริ่มต้นของ presigner นี้คือ 900
+// IAM user + SigV4 ตั้งได้ไม่เกิน 604800 (7 วัน)
+// temporary credentials หมดอายุตาม credential แม้ตั้ง expiresIn ไว้นานกว่า
+// ไม่ใส่ ContentLength: ลายเซ็นจึงไม่มี content-length และไม่จำกัดขนาด
+// ถ้าใส่ ContentLength จะล็อกจำนวนไบต์นั้นพอดี ไม่ใช่ช่วง min-max
+// content-type ถูกจัดเป็น unsignable header ใน SDK นี้
+// ไม่ใส่ signableHeaders แล้ว ContentType ด้านล่างไม่มีผลกับการตรวจลายเซ็น
+const url = await getSignedUrl(
+  client,
+  new PutObjectCommand({
+    Bucket: "<bucket>",
+    Key: "<prefix>/<object-key>",
+    ContentType: "image/jpeg",
+  }),
+  {
+    expiresIn: 900,
+    signableHeaders: new Set(["content-type"]),
+  },
+);
+```
+
+### 2. อัปโหลดจากเบราว์เซอร์
+
+```typescript
+// body คือไบต์ของไฟล์ ไม่ใช่ FormData
+// Content-Type ต้องตรงกับค่าที่เซ็นไว้ ไม่งั้น S3 ตอบ SignatureDoesNotMatch
+// bucket CORS ต้องอนุญาต PUT และ header Content-Type จาก origin ของหน้านี้
+await fetch(url, {
+  method: "PUT",
+  headers: { "Content-Type": "image/jpeg" },
+  body: file,
+});
+```
+
+## Presigned POST
+
+policy เป็น JSON ที่ S3 ใช้ตรวจฟอร์ม. `createPresignedPost` สร้าง policy ให้ แล้วใส่ค่า base64 ใน `fields.Policy` กับลายเซ็นใน `fields["X-Amz-Signature"]`. เอกสารเรียกสองฟิลด์นี้ว่า `policy` กับ `x-amz-signature`. ชื่อไม่สนตัวพิมพ์. ฝั่ง client ควร append `fields` ตามที่ SDK คืนมา
+
+เงื่อนไขที่ใช้บ่อย:
+
+- ตรงทั้งค่า: `{ "<field>": "<value>" }` หรือ `["eq", "$<field>", "<value>"]`
+- ขึ้นต้นด้วย: `["starts-with", "$<field>", "<value>"]`
+- ช่วงขนาดไฟล์: `["content-length-range", min, max]` มีเฉพาะ POST policy
+
+ค่าใน `Fields` ถูกส่งกลับใน `fields` และถูกใส่เป็น exact condition ให้เอง. condition ที่เขียนใน `Conditions` ไม่ถูกคัดลอกเข้า `fields`. เลยควรใส่ `Content-Type` ใน `Fields` เพื่อให้ frontend ส่งค่าเดียวกับที่ policy ล็อกไว้
+
+### 1. สร้าง policy บน server
+
+```typescript
+import { S3Client } from "@aws-sdk/client-s3";
+import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
+
+const client = new S3Client({ region: "<region>" });
+
+// Expires เป็นวินาที (ค่าเริ่มต้น 3600) แล้ว SDK แปลงเป็น expiration แบบ ISO8601
+// Key ที่ลงท้าย ${filename} ทำให้ SDK ใส่ ["starts-with", "$key", "<prefix>/"]
+// ถ้า Key เป็นชื่อเต็ม SDK จะใส่ { key: "<object-key>" } แทน
+// starts-with ด้านล่างจึงซ้ำกับที่ SDK ใส่อยู่แล้ว และถูกยุบเหลือเงื่อนไขเดียว
+// eq ของ Content-Type ซ้ำกับ exact condition ที่เกิดจาก Fields
+// เขียนไว้ให้เห็นเงื่อนไข. client ยังต้องได้ค่าจาก Fields
+// content-length-range ไม่ใช่ฟิลด์ในฟอร์ม จึงอยู่ได้แค่ใน Conditions
+// credential ชั่วคราว: SDK เพิ่ม X-Amz-Security-Token ทั้งใน fields และ conditions
+const { url, fields } = await createPresignedPost(client, {
+  Bucket: "<bucket>",
+  Key: "<prefix>/${filename}",
+  Conditions: [
+    ["starts-with", "$key", "<prefix>/"],
+    ["eq", "$Content-Type", "image/jpeg"],
+    ["content-length-range", 1, 10485760],
+  ],
+  Fields: {
+    "Content-Type": "image/jpeg",
+  },
+  Expires: 900,
+});
+```
+
+### 2. policy ที่ S3 ตรวจ
+
+SDK ใส่ `bucket`, `X-Amz-Algorithm`, `X-Amz-Credential`, `X-Amz-Date` ให้. ไม่ต้องเซ็น JSON นี้เอง
+
+```jsonc
+{
+  // เวลาสัมบูรณ์ UTC ไม่ใช่จำนวนวินาที. ตัวอย่างนี้คือ 15 นาทีหลังเวลาที่เซ็น
+  "expiration": "<yyyy-mm-dd>T<hh:mm:ss>Z",
+  "conditions": [
+    { "bucket": "<bucket>" },
+    // ใช้ prefix หลังแทน ${filename} แล้ว ห้ามเขียน ${filename} ค้างใน condition
+    ["starts-with", "$key", "<prefix>/"],
+    ["eq", "$Content-Type", "image/jpeg"],
+    // 1 ไบต์ ถึง 10 MiB. ตัวนี้ไม่มีใน presigned PUT
+    ["content-length-range", 1, 10485760],
+    // SDK ใส่จาก Fields อีกหนึ่งเงื่อนไข คู่กับ eq ด้านบน
+    { "Content-Type": "image/jpeg" },
+    // สามรายการถัดไป SDK ใส่ให้. ชื่อฟิลด์ตรงกับ keys ใน fields
+    { "X-Amz-Algorithm": "AWS4-HMAC-SHA256" },
+    { "X-Amz-Credential": "<access-key>/<yyyymmdd>/<region>/s3/aws4_request" },
+    { "X-Amz-Date": "<yyyymmdd>T<hhmmss>Z" }
+  ]
+}
+```
+
+### 3. อัปโหลดจากเบราว์เซอร์
+
+```typescript
+// url จาก SDK เป็น endpoint ของ bucket เช่น https://<bucket>.s3.<region>.amazonaws.com/
+// อย่าตั้ง Content-Type ของ fetch เอง. browser ต้องใส่ boundary ของ multipart ให้
+// แนบทุก key ใน fields ก่อน แล้วค่อย append file เป็นตัวสุดท้าย
+// ฟิลด์ที่ตามหลัง file ถูกมองข้าม และอัปโหลดได้ครั้งละหนึ่งไฟล์
+// bucket CORS ต้องอนุญาต POST จาก origin ของหน้านี้
+const form = new FormData();
+
+for (const [name, value] of Object.entries(fields)) {
+  form.append(name, value);
+}
+
+form.append("file", file);
+
+await fetch(url, { method: "POST", body: form });
+```
+
+## อ้างอิง
+
+- [Browser-Based Uploads Using POST (AWS Signature Version 4)](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-UsingHTTPPOST.html)
+- [POST Policy](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-HTTPPOSTConstructPolicy.html)
+- [Creating an HTML Form (Using AWS Signature Version 4)](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-HTTPPOSTForms.html)
+- [Example: Browser-Based Upload using HTTP POST](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-post-example.html)
+- [Uploading objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/PresignedUrlUploadObject.html)
+- [Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)
+- [Authenticating Requests: Using Query Parameters (AWS Signature Version 4)](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html)
+- [Uploading objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/upload-objects.html)
+- [`createPresignedPost`](https://github.com/aws/aws-sdk-js-v3/blob/main/packages/s3-presigned-post/README.md)
+- [`getSignedUrl`](https://github.com/aws/aws-sdk-js-v3/blob/main/packages/s3-request-presigner/README.md)
