@@ -1,0 +1,80 @@
+---
+title: Copy และ Paste ข้อความระหว่างเครื่อง Local กับ Proxmox VM
+description: ตั้งค่า noVNC clipboard สำหรับ Linux VM และตรวจสอบปัญหา Copy และ Paste ระหว่างเครื่อง Local กับ Guest
+tags: [Proxmox, Virtualization]
+publishedAt: "2026-12-17T10:00:00"
+---
+
+import ChatMessage from '../../../components/ChatMessage.astro';
+
+เมื่อเปิด Console ของ VM ผ่าน Proxmox VE แล้ว Copy ข้อความจากเครื่อง Local ไป Paste ใน Guest ไม่ได้ การกดปุ่ม Paste อย่างเดียวอาจไม่พอ เพราะ QEMU ต้องมีช่องทางเชื่อม clipboard กับ Guest และ Guest ต้องมี agent ที่รองรับด้วย
+
+บทความนี้ใช้ **QEMU VM ที่มี Linux graphical desktop** เป็นตัวอย่าง และใช้ noVNC ผ่าน Browser ของเครื่อง Local ไม่ครอบคลุม LXC, หน้าจอ BIOS, installer หรือ text console ที่ไม่มี desktop session วิธีนี้ใช้ส่งข้อความ ไม่ใช่การคัดลอกไฟล์
+
+## เตรียม VM และเปิด VNC clipboard
+
+ตรวจสอบเวอร์ชัน Proxmox และ package บน Node ด้วย `pveversion -v` ก่อนเริ่ม VNC clipboard มีใน Proxmox VE 8.1 ส่วนช่องตั้งค่า Clipboard ในหน้าต่าง Display แบบ Advanced เพิ่มใน pve-manager 8.2.1 ตาม [changelog](https://github.com/proxmox/pve-manager/blob/master/debian/changelog) หน้าตาและตัวเลือกจึงอาจต่างกันตามเวอร์ชัน
+
+1. ใน Proxmox เลือก VM แล้วเปิด **Hardware > Display > Edit** จด Display และค่าที่ตั้งไว้เดิม หากมีตัวเลือก **Advanced > Clipboard** ให้เลือก **VNC** แล้วบันทึก โดยคง Display type ที่ใช้งานได้อยู่เดิม
+2. หาก UI ไม่มีตัวเลือกนี้ แต่เวอร์ชันรองรับ ให้ผู้ดูแลใช้ Shell ของ Proxmox Node ตรวจสอบ `qm config <VMID>` ก่อน แล้วตั้งค่าด้วย `qm set <VMID> -vga <displaytype>,clipboard=vnc` โดยแทน `<displaytype>` ด้วยชนิดจริงที่เหมาะกับ VM เช่น `std` คำสั่งนี้กำหนดค่า VGA ใหม่ จึงต้องรักษา option อื่นที่ใช้อยู่ เช่น memory ไว้ด้วย อย่านำตัวอย่างไปทับค่าของ VM โดยไม่ตรวจสอบ
+3. Shutdown Guest ตามปกติ แล้ว Start VM ใหม่เพื่อให้ hardware configuration มีผล จากนั้นตรวจสอบ `qm config <VMID>` อีกครั้ง
+
+[Proxmox Administration Guide](https://pve.proxmox.com/pve-docs/pve-admin-guide.html#qm_display) ระบุว่าเมื่อเลือก `clipboard=vnc` จะใช้ `qemu-vdagent` และสำหรับ Display แบบ SPICE, virtio หรือ virgl จะเลือกใช้ VNC clipboard แทน SPICE clipboard หากต้องการกลับไปใช้ SPICE clipboard ให้เอาค่า VNC clipboard ออกและเริ่ม VM ใหม่
+
+<ChatMessage message="การเปลี่ยน Display อาจกระทบ driver หรือการแสดงผลของ Guest ควรวางแผน downtime และจดค่าเดิมก่อนแก้ไข สำหรับ live migration, Proxmox ระบุว่า VM ที่เปิด VNC clipboard และใช้ QEMU หรือ machine version ต่ำกว่า 10.1 จะ live migrate ไม่ได้ ตรวจสอบเวอร์ชันและข้อจำกัดของ cluster ก่อนเปลี่ยนค่า" avatarKey="blackCat" />
+
+## ติดตั้ง agent ใน Guest
+
+ใน Debian หรือ Ubuntu **ภายใน VM** ติดตั้ง SPICE guest agent:
+
+```bash
+sudo apt update
+sudo apt install spice-vdagent
+```
+
+จากนั้น log out และ log in เข้า graphical desktop อีกครั้ง หรือ reboot Guest แล้วตรวจสอบว่า agent ทำงานใน session:
+
+```bash
+systemctl status spice-vdagentd
+pgrep -a spice-vdagent
+printf '%s\n' "$XDG_SESSION_TYPE"
+```
+
+ชื่อ service และวิธีเริ่ม agent อาจต่างกันตาม distribution ให้ดูเอกสารของ distribution หากใช้ distro อื่นให้ค้นหา package ใน repository ของ distro นั้น [Proxmox แนะนำ spice-vdagent](https://pve.proxmox.com/pve-docs/pve-admin-guide.html#qm_display) สำหรับ Debian-based guest
+
+`spice-vdagent` ทำหน้าที่เชื่อม clipboard กับ desktop session ส่วน **QEMU Guest Agent** (`qemu-guest-agent`) ใช้กับงานจัดการ Guest เช่น รายงานข้อมูลและสั่ง shutdown ผ่าน Proxmox การเปิด QEMU Guest Agent ใน Options หรือติดตั้ง package นั้นเพียงอย่างเดียวไม่ได้เปิด clipboard
+
+เริ่มทดสอบกับ desktop ที่ใช้ X11 และมี `spice-vdagent` ทำงานใน session ก่อน สำหรับ Wayland การรองรับขึ้นกับ desktop, compositor และเวอร์ชันของ Guest ไม่ควรสมมติว่า GNOME, KDE หรือ desktop อื่นทุกเวอร์ชันทำงานเหมือนกัน หากไม่สำเร็จให้ลอง session แบบ X11 ที่ distro รองรับ [เอกสาร upstream ของ agent](https://gitlab.freedesktop.org/spice/linux/vd_agent) อธิบายการทำงานร่วมกับ desktop
+
+สำหรับ Windows, Proxmox อ้างถึง SPICE guest tools แต่ขั้นตอนติดตั้งและความเข้ากันได้ของ Windows แต่ละรุ่นกับ VNC clipboard ยังไม่ได้ยืนยันในบทความนี้ ตรวจสอบ [SPICE downloads](https://www.spice-space.org/download.html) และเอกสารของ Guest ก่อนใช้งาน
+
+## Copy ข้อความทั้งสองทิศทาง
+
+เปิด **Console > noVNC** ของ VM แล้ว log in เข้า desktop คลิกลูกศรที่ขอบ Console เพื่อเปิดแถบเครื่องมือ จากนั้นเลือกไอคอน **Clipboard** หาก UI ของเวอร์ชันที่ใช้มีช่องข้อความ ตาม [ตัวอย่าง UI ของ noVNC](https://novnc.github.io/screenshots.html)
+
+- **Local ไป Guest:** Copy ข้อความบนเครื่อง Local แล้ว Paste ลงในช่อง Clipboard ของ noVNC จากนั้นคลิกกลับเข้า desktop ของ Guest และ Paste ในแอปปลายทางด้วย shortcut ของ Guest เช่น `Ctrl+V` หรือ `Ctrl+Shift+V` ใน terminal บางตัว
+- **Guest ไป Local:** Copy ข้อความในแอปของ Guest แล้วเปิดช่อง Clipboard ของ noVNC เลือกและ Copy ข้อความจากช่องนั้นไป Paste ในแอปบนเครื่อง Local
+
+บาง Browser หรือ noVNC เวอร์ชันอาจซิงก์ clipboard ได้โดยตรงเมื่อได้รับสิทธิ์ แต่ช่อง Clipboard เป็นวิธีตรวจสอบและส่งข้อความด้วยตนเองได้เมื่อมีให้ใช้ การเข้าถึง clipboard ของ Browser ขึ้นกับ permission, การโต้ตอบของผู้ใช้ และ secure context เช่น HTTPS ดู [MDN Clipboard API](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API)
+
+<ChatMessage message="ทดสอบด้วยข้อความธรรมดาที่ไม่เป็นความลับก่อน อย่าวางคำสั่งลง terminal แล้วกด Enter โดยไม่ตรวจสอบเนื้อหาและบรรทัดใหม่" avatarKey="whiteCat" />
+
+## ถ้ายัง Copy หรือ Paste ไม่ได้
+
+- ตรวจสอบว่าเปิด Console ของ VM ผ่าน noVNC จริง และ `qm config <VMID>` แสดง `clipboard=vnc` หลัง Shutdown และ Start ใหม่
+- ตรวจสอบ package, daemon และ process ใน Guest รวมถึง log ของ service ด้วย `journalctl -u spice-vdagentd -b` บนระบบที่ใช้ systemd ตรวจสอบด้วยว่า login เข้า graphical session แล้ว
+- ดูชนิด session ด้วย `echo "$XDG_SESSION_TYPE"` หากใช้ Wayland ให้ตรวจสอบการรองรับของ desktop เวอร์ชันนั้น หรือทดลอง X11 session หากมี
+- ลองข้อความสั้น ๆ ทั้งสองทิศทางผ่านช่อง Clipboard แล้วตรวจสอบ focus, shortcut ของแอป Guest และ permission ของ Browser หากไม่มีช่องนี้ UI อาจต่างตาม Proxmox/noVNC เวอร์ชันที่ติดตั้ง
+- หากเป็นเครื่องก่อน login, text-only Guest หรือ agent ใช้ไม่ได้ ให้ใช้ SSH จากเครื่อง Local หาก Guest มีเครือข่ายและอนุญาตการเข้าถึง หรือพิจารณา serial console และ xterm.js ตามเอกสาร Proxmox
+
+## ทางเลือก: SPICE และ Remote Viewer
+
+SPICE เป็นอีก console protocol ที่ใช้ clipboard ร่วมกับ guest tools ได้ โดยต้องติดตั้ง **Remote Viewer (virt-viewer)** บนเครื่อง Local จึงไม่ใช่การใช้งานผ่าน Browser อย่างเดียว ตั้ง Display ของ VM เป็น SPICE/QXL ที่ Guest รองรับ ติดตั้ง SPICE guest agent ใน Guest แล้ว Shutdown และ Start VM ใหม่ เปิด **Console > SPICE** ใน Proxmox และเปิดไฟล์ `.vv` ที่ดาวน์โหลดด้วย Remote Viewer เครื่อง Local ต้องเข้าถึง Proxmox SPICE proxy ได้ตามเครือข่ายและ firewall ดูขั้นตอนและข้อกำหนดใน [Proxmox SPICE](https://pve.proxmox.com/wiki/SPICE)
+
+หากตั้ง `clipboard=vnc` ไว้ ให้เอาออกก่อนใช้ SPICE clipboard ตามข้อจำกัดด้านบน ทดสอบ Copy และ Paste ในแอปทั้งสองฝั่ง โดยการรองรับยังขึ้นกับ Guest และ desktop session
+
+## ขอบเขตและความปลอดภัย
+
+noVNC clipboard ในวิธีนี้ใช้กับ **ข้อความ** ไม่ใช่การย้ายไฟล์หรือ directory ถ้าต้องการส่งไฟล์ ให้ใช้ SFTP หรือ `scp` ผ่าน SSH ที่ตั้งค่าและจำกัดสิทธิ์แล้ว การมี network และบัญชีใน Guest เป็นข้อกำหนดแยกจาก Console
+
+ให้สิทธิ์ Proxmox เฉพาะผู้ที่ต้องใช้ Console และแก้ hardware ได้ ใช้ HTTPS กับ certificate ที่เชื่อถือได้ และอนุญาต Browser clipboard เฉพาะ site ที่ไว้ใจ ข้อความใน clipboard อาจถูกเปิดเผยระหว่างเครื่อง Local, Browser และ Guest หรือเก็บใน clipboard history ได้ จึงควรหลีกเลี่ยงรหัสผ่านและ secret และล้าง clipboard หลังใช้งานเมื่อเหมาะสม
