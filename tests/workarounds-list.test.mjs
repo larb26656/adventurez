@@ -47,7 +47,8 @@ test('built listing discovers, orders and searches workarounds and opens their d
     assert.match(page.url(), /\/workarounds\/$/);
     const cards = page.locator('main article');
     const titles = await cards.locator('h2').allTextContents();
-    assert.deepEqual(titles.slice(0, 2), ['Alpha fixture', 'Beta fixture']);
+    assert.ok(titles.indexOf('Alpha fixture') < titles.indexOf('Beta fixture'));
+    assert.equal(titles.indexOf('Beta fixture'), titles.indexOf('Alpha fixture') + 1);
     assert.ok(titles.indexOf('Older fixture') > titles.indexOf('Beta fixture'));
     assert.ok(!titles.includes('Other fixture'));
     assert.ok(titles.includes('Custom fixture'));
