@@ -1,0 +1,110 @@
+---
+title: ย้ายไฟล์ระหว่างเครื่อง Local กับ Proxmox VM
+description: รวมวิธีคัดลอกไฟล์เข้าและออกจาก Proxmox VM ผ่าน SSH, Console, SPICE และ SMB พร้อมข้อจำกัดของแต่ละวิธี
+tags: [Proxmox, Linux, Windows]
+publishedAt: "2026-12-17T10:00:00"
+---
+
+import ChatMessage from '../../../components/ChatMessage.astro';
+
+เมื่อมีไฟล์อยู่บนเครื่องที่ใช้เปิด Proxmox web UI และต้องการนำเข้า VM เราต้องเลือกช่องทางที่เข้าถึงระบบปฏิบัติการภายใน VM ได้ บทความนี้รวมวิธีส่งไฟล์ทั้งขาเข้าและขาออก โดยใช้ Linux guest ในตัวอย่างคำสั่ง และระบุจุดที่ต่างกันสำหรับ Windows
+
+- **Local** คือคอมพิวเตอร์ของเรา ซึ่งเปิด browser หรือรัน Remote Viewer
+- **Node** คือเครื่องที่รัน Proxmox VE และเป็น host ของ VM
+- **Guest** คือระบบปฏิบัติการภายใน VM ไฟล์ปลายทางในบทความอยู่ที่นี่ ไม่ใช่บน node
+
+ตัวอย่างใช้ guest IP `192.168.1.50`, บัญชี guest `alice` และ local IP `192.168.1.10` ให้เปลี่ยนตามระบบจริง ทั้งสองเครื่องต้องมีเส้นทาง network ถึงกันหรือถึง file server ที่ใช้ร่วมกัน การเข้า web UI ได้ไม่ได้แปลว่าเข้าถึง guest IP ได้เสมอไป ตรวจสอบ firewall, routing, VPN และสิทธิ์ก่อนเริ่ม
+
+| วิธี | เหมาะกับ | เงื่อนไข |
+| --- | --- | --- |
+| SCP / SFTP | คัดลอกโดยตรงทั้งสองทาง | Local ติดต่อ SSH server ใน guest ได้ |
+| Web UI Console + SFTP | Guest ติดต่อ local หรือ file server ได้ แต่ local ติดต่อ guest ไม่ได้ | ต้องมี SSH/SFTP server ที่ guest ติดต่อได้ |
+| SPICE Remote Viewer | ใช้ desktop guest และ client ที่รองรับ | ต้องมี agent และอุปกรณ์ที่เกี่ยวข้องตาม feature |
+| SMB shared folder | ใช้พื้นที่แลกเปลี่ยนไฟล์ซ้ำ ๆ | ทั้งสองฝั่งเข้าถึง share และมีสิทธิ์อ่านเขียน |
+
+## 1. SCP หรือ SFTP จาก Local ไปยัง Guest
+
+ตัวอย่างนี้รันบน **local** ใน Terminal ของ Linux/macOS หรือ PowerShell ของ Windows ที่ติดตั้ง OpenSSH Client ส่วน guest ต้องมี SSH server ทำงาน มีบัญชีที่เข้าได้ และ firewall อนุญาต TCP 22 จาก local ถ้าเป็น Ubuntu guest ติดตั้ง `openssh-server` และตรวจสอบ `sudo systemctl status ssh` สำหรับ Windows guest ให้ติดตั้งและเปิด [OpenSSH Server](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse) แล้วใช้ path และสิทธิ์ของบัญชี Windows แทนตัวอย่าง Linux
+
+ตรวจสอบ fingerprint ของ SSH host key ผ่านช่องทางที่เชื่อถือได้ก่อนยอมรับเมื่อเชื่อมต่อครั้งแรก แนะนำ SSH key และจำกัดต้นทางที่เข้าถึงได้
+
+```bash
+# Local -> guest: ./report.pdf ไปยัง home ของ alice
+scp ./report.pdf alice@192.168.1.50:/home/alice/
+
+# Guest -> local: ดึงไฟล์จาก guest มายัง directory ปัจจุบัน
+scp alice@192.168.1.50:/home/alice/result.txt ./
+
+# คัดลอก directory ทั้งชุด
+scp -r ./project alice@192.168.1.50:/home/alice/
+```
+
+หาก SSH ใช้ port อื่น ให้เพิ่ม `-P 2222` ใน `scp` ส่วน SFTP ใช้ `-P 2222` เช่นกัน หรือใช้ client แบบกราฟิกที่รองรับ SFTP โดยกรอก guest IP, port และบัญชีเดียวกัน ตัวอย่าง SFTP แบบ interactive บน local:
+
+```text
+sftp alice@192.168.1.50
+sftp> put report.pdf /home/alice/report.pdf
+sftp> get /home/alice/result.txt ./result.txt
+sftp> exit
+```
+
+## 2. เริ่มจาก Proxmox Web UI Console แล้วใช้ SFTP
+
+วิธีนี้เหมาะเมื่อเปิด console ของ guest ได้ แต่ local ต่อ SSH เข้า guest ไม่ได้ เราจะให้ **guest เป็นฝ่ายเชื่อมต่อออก** ไปยัง SFTP server ที่เข้าถึงได้ ตัวอย่างใช้ Linux local เป็น server ชั่วคราว ไม่ต้องเปิด SSH server บน guest
+
+<ChatMessage message="Console แบบ noVNC ใน Proxmox ใช้แสดงหน้าจอและส่ง keyboard/mouse ไปยัง guest ไม่ใช่ปุ่มอัปโหลดไฟล์จาก browser ลง guest โดยตรง การโอนไฟล์ด้านล่างเกิดผ่าน SSH network แยกจาก console" avatarKey="blackCat" />
+
+1. บน Linux **local** ติดตั้ง `openssh-server`, สร้างหรือเลือกบัญชี `transfer` ที่ใช้แลกเปลี่ยนไฟล์ และเปิด service `ssh` ตามวิธีของ distro ตรวจสอบด้วย `sudo systemctl status ssh` สร้าง directory `/home/transfer/exchange` ให้บัญชีนี้อ่านเขียนได้ แล้ววาง `report.pdf` ไว้ใน directory นั้น จำกัด firewall TCP 22 ให้รับเฉพาะ guest IP และใช้รหัสผ่านหรือ SSH key ของบัญชีนี้ อย่าเปิดให้ Internet ทั่วไป หาก local เป็น Windows สามารถติดตั้ง [Windows OpenSSH Server](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse) แทน โดยปรับ path และ firewall ให้ตรงกับเครื่อง
+2. ใน web UI เลือก node → VM → **Console** แล้ว login เข้า **guest** เปิด terminal ที่มี `sftp` ตรวจสอบว่า guest ติดต่อ local IP `192.168.1.10` port 22 ได้ ถ้ามี NAT, firewall หรือ VPN ขวาง ให้ปรับเส้นทางก่อน หรือใช้ SFTP server ตัวกลางที่ทั้งสองฝั่งเข้าถึงได้
+3. ยืนยัน host key ของ local ผ่านช่องทางที่เชื่อถือได้ แล้วรันบน **guest**:
+
+```text
+sftp transfer@192.168.1.10
+sftp> get /home/transfer/exchange/report.pdf /home/alice/report.pdf
+sftp> put /home/alice/result.txt /home/transfer/exchange/result.txt
+sftp> exit
+```
+
+`get` ดึงจาก local server เข้า guest ส่วน `put` ส่งจาก guest ไป local server จากนั้นบน local เปิด `/home/transfer/exchange/result.txt` ได้ หากใช้ server ตัวกลาง ให้ local อัปโหลดไฟล์ไปยัง server ก่อน แล้วดาวน์โหลดผลลัพธ์กลับจาก server ด้วย SFTP เช่นกัน
+
+เสร็จแล้วตรวจสอบไฟล์ทั้งสองฝั่ง ลบสำเนาใน exchange ตามความจำเป็น ปิด service และ firewall rule ที่เปิดชั่วคราวหากไม่มีงานอื่นใช้ รวมถึงลบบัญชีชั่วคราวตามนโยบายของเครื่อง อย่าหยุด service ที่ผู้อื่นใช้อยู่
+
+## 3. SPICE Remote Viewer
+
+[Proxmox VE](https://pve.proxmox.com/pve-docs/pve-admin-guide.html) รองรับ SPICE เป็นทางเลือกของ console แต่ต้องใช้โปรแกรม Remote Viewer บน local ไม่ใช่ browser console ปกติ เลือก VM → Hardware → Display เป็น SPICE ตามรุ่นของ Proxmox และ guest แล้ว restart VM หากจำเป็น จากนั้นเลือก **Console → SPICE**, เปิดไฟล์ connection ที่ดาวน์โหลดด้วย Remote Viewer และ login เข้า desktop guest ต้องมีสิทธิ์เปลี่ยน hardware และเส้นทาง network ไปยัง SPICE proxy ของ Proxmox
+
+สำหรับการลากไฟล์จาก local เข้า guest ต้องมี SPICE guest agent และ desktop session ที่รองรับ ติดตั้ง `spice-vdagent` ใน Linux guest หรือ [SPICE Guest Tools](https://www.spice-space.org/download.html) ใน Windows guest แล้วลองลากไฟล์จาก local ไปยังหน้าต่าง guest ตำแหน่งรับไฟล์และการรองรับขึ้นอยู่กับ agent และ desktop การลากย้อนจาก guest ไป local ไม่ควรสมมติว่ารองรับ
+
+หากต้องการทั้งสองทาง SPICE มี folder sharing แต่ [คู่มือ SPICE](https://www.spice-space.org/spice-user-manual.html#_folder_sharing) ระบุว่าต้องมี virtio port ชื่อ `org.spice-space.webdav.0` และ `spice-webdavd` ใน guest เพิ่มจาก agent โดย Windows ต้องติดตั้ง WebDAV daemon แยกต่างหาก ใน Remote Viewer เปิด **File → Preferences** และเลือก folder บน local จากนั้นใน guest เปิด shared folder ผ่าน file manager แล้ว copy ไฟล์จาก share เข้า guest หรือ copy จาก guest กลับไป share ได้ ปิด sharing เมื่อเสร็จ
+
+<ChatMessage message="การเลือก Display เป็น SPICE อย่างเดียวไม่ยืนยันว่ามี WebDAV port สำหรับ folder sharing ตรวจสอบว่า Proxmox รุ่นและการตั้งค่าของคุณ expose port นี้ได้ก่อน หากไม่มีหรือ client/guest ไม่รองรับ ให้ใช้ SFTP หรือ SMB แทน อย่าเพิ่ม QEMU arguments เองบนระบบ production โดยไม่ตรวจสอบการรองรับ" avatarKey="blackCat" />
+
+## 4. ใช้ SMB shared folder
+
+วิธีนี้ใช้ file server เป็นจุดพักไฟล์ สมมติว่ามี SMB share `//192.168.1.20/exchange` อยู่แล้ว และทั้ง local กับ Linux guest ติดต่อ TCP 445 ของ server ได้ บัญชี `shareuser` ต้องมีสิทธิ์อ่านเขียน share และ filesystem ฝั่ง server โดยไม่เปิด anonymous access ตั้ง firewall จำกัดผู้ใช้และ network ที่จำเป็น และใช้ SMB3 encryption หรือ VPN เมื่อเครือข่ายไม่น่าเชื่อถือ
+
+บน **local** เปิด share ผ่าน file manager เช่น Windows File Explorer ใช้ `\\\\192.168.1.20\\exchange` แล้ว login ด้วยบัญชี share วาง `report.pdf` ลงใน share
+
+บน Ubuntu **guest** ติดตั้ง `cifs-utils` แล้ว mount ชั่วคราว โดยคำสั่งจะถามรหัสผ่าน SMB แทนการใส่รหัสผ่านใน command line:
+
+```bash
+sudo apt update
+sudo apt install cifs-utils
+sudo mkdir -p /mnt/exchange
+sudo mount -t cifs //192.168.1.20/exchange /mnt/exchange -o username=shareuser,vers=3.0
+
+# Share -> guest
+cp /mnt/exchange/report.pdf /home/alice/
+# Guest -> share แล้วเปิดไฟล์จาก local
+cp /home/alice/result.txt /mnt/exchange/
+
+sudo umount /mnt/exchange
+```
+
+ถ้าติด permission ให้ตรวจสอบสิทธิ์ทั้งบน share และ directory ฝั่ง server รวมถึงสิทธิ์ใน guest หลังใช้งานให้ unmount, ลบไฟล์พักที่ไม่ต้องการ และปิด share หรือบัญชีชั่วคราวตามความเหมาะสม ดูรายละเอียดการ mount เพิ่มเติมจาก [Ubuntu documentation](https://ubuntu.com/os/docs/latest/how-to/windows-integration/samba/mount-cifs-shares-permanently/)
+
+การเพิ่ม SMB storage ใน Proxmox ใช้กับ storage ของ **node** ไม่ได้ mount share เข้า guest โดยอัตโนมัติ ส่วน Windows guest สามารถเปิด share ด้วย File Explorer และ copy ไฟล์ทั้งสองทางได้เมื่อมี network และสิทธิ์ครบ
+
+## ตรวจสอบหลังคัดลอก
+
+ตรวจสอบขนาดและเนื้อหาไฟล์ รวมถึงสิทธิ์ owner และพื้นที่ว่างปลายทาง สำหรับไฟล์สำคัญเปรียบเทียบ SHA-256 จากต้นทางและปลายทาง เช่น `sha256sum report.pdf` บน Linux หรือ `Get-FileHash .\report.pdf -Algorithm SHA256` บน PowerShell การ copy database ที่กำลังเขียนอาจไม่ได้ backup ที่สอดคล้องกัน ควรใช้เครื่องมือ backup ของ database หรือหยุดงานเขียนอย่างถูกต้องก่อน
