@@ -1,0 +1,107 @@
+---
+title: ตั้ง Log Level ของ Spring Boot Package ผ่าน Environment
+description: ตั้ง log level ของ package ใน Spring Boot ผ่าน environment, JVM option หรือ application configuration
+tags: [Spring Boot, Java, Logging]
+publishedAt: "2026-12-17T09:00:00"
+---
+
+เมื่อต้องการเปิด DEBUG ให้ package บางส่วนใน Spring Boot เราสามารถกำหนด log level ผ่าน environment ตอนเริ่มแอปได้ โดยไม่ต้องแก้ระดับ log ของทั้งระบบ
+
+ตัวอย่างนี้ใช้ package สมมติ `com.example.orders` และเปิด DEBUG เฉพาะ package นี้ รวมถึง logger ย่อยภายใต้ package ดังกล่าว
+
+## ใช้ environment variable
+
+ตั้ง environment variable ก่อนเริ่มแอป:
+
+```bash
+export LOGGING_LEVEL_COM_EXAMPLE_ORDERS=DEBUG
+java -jar app.jar
+```
+
+หรือส่งให้ container ตอนเริ่มทำงาน:
+
+```bash
+docker run --rm -e LOGGING_LEVEL_COM_EXAMPLE_ORDERS=DEBUG my-app:latest
+```
+
+## ใช้ SPRING_APPLICATION_JSON
+
+กำหนด property ใน JSON โดยคงชื่อ package ตามจริง:
+
+```bash
+export SPRING_APPLICATION_JSON='{"logging.level.com.example.orders":"DEBUG"}'
+java -jar app.jar
+```
+
+หรือเมื่อรัน Docker:
+
+```bash
+docker run --rm \
+  -e 'SPRING_APPLICATION_JSON={"logging.level.com.example.orders":"DEBUG"}' \
+  my-app:latest
+```
+
+ถ้าแอปมี `SPRING_APPLICATION_JSON` อยู่แล้ว ให้รวม property ใหม่นี้เข้า JSON object เดิม โดยต้องคง JSON ให้ถูกต้อง และ restart แอปหลังเปลี่ยน environment variable
+
+## ทางเลือก: JVM system property
+
+ถ้าควบคุมคำสั่งเริ่ม Java ได้ ให้ส่งชื่อ property แบบเต็มก่อน `-jar`:
+
+```bash
+java -Dlogging.level.com.example.orders=DEBUG -jar app.jar
+```
+
+## ทางเลือก: กำหนด placeholder ใน config
+
+ถ้าแก้ `application.properties` ของแอปได้ ให้เขียนชื่อ logger ไว้ใน config แล้วให้ environment variable กำหนดเฉพาะค่า:
+
+```properties
+logging.level.com.example.orders=${APP_ORDER_LOG_LEVEL:INFO}
+```
+
+```bash
+export APP_ORDER_LOG_LEVEL=DEBUG
+java -jar app.jar
+```
+
+ถ้าไม่ตั้ง `APP_ORDER_LOG_LEVEL` ตัวอย่างนี้ใช้ `INFO` เป็นค่าเริ่มต้น
+
+## ตรวจสอบผล
+
+ตัวอย่าง component ใน package `com.example.orders` ที่เขียน log ระดับ DEBUG หนึ่งครั้งหลังแอปเริ่มทำงาน โดย package นี้ต้องอยู่ในขอบเขต component scan ของแอป:
+
+```java
+package com.example.orders;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.stereotype.Component;
+
+@Component
+public class OrderLogExample implements ApplicationRunner {
+    private static final Logger logger = LoggerFactory.getLogger(OrderLogExample.class);
+
+    @Override
+    public void run(ApplicationArguments args) {
+        logger.debug("Order debug logging is enabled");
+    }
+}
+```
+
+เมื่อรันแอปด้วยการตั้งค่า DEBUG ข้างต้น ควรเห็นข้อความลักษณะนี้ใน console (รูปแบบและเวลาขึ้นอยู่กับ logging configuration):
+
+```text
+DEBUG ... com.example.orders.OrderLogExample : Order debug logging is enabled
+```
+
+ตรวจด้วยว่า logger อื่นยังมีระดับตามที่ตั้งไว้ ถ้าใช้ Spring Boot Actuator และเปิดใช้งาน `loggers` endpoint อย่างเหมาะสม สามารถตรวจ configured level และ effective level ของ logger ได้ด้วย
+
+หากยังไม่เห็น DEBUG ให้ตรวจชื่อ package จริง, JSON ที่ส่งเข้า process, config อื่นที่มี priority สูงกว่า และ logging framework ที่ใช้อยู่ รวมถึงตรวจว่าข้อความที่ทดสอบถูกเรียกจริง
+
+## อ้างอิง
+
+- [Spring Boot: Log Levels](https://docs.spring.io/spring-boot/reference/features/logging.html#features.logging.log-levels)
+- [Spring Boot: JSON Application Properties](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.application-json)
+- [Spring Boot Actuator: Loggers](https://docs.spring.io/spring-boot/api/rest/actuator/loggers.html)
