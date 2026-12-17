@@ -68,7 +68,35 @@ java -jar app.jar
 
 ## ตรวจสอบผล
 
-เพิ่มหรือใช้ log ระดับ DEBUG ใน `com.example.orders` แล้วตรวจ log หลัง restart ว่ามีข้อความนั้นปรากฏ และ logger อื่นยังมีระดับตามที่ตั้งไว้ ถ้าใช้ Spring Boot Actuator และเปิดใช้งาน `loggers` endpoint อย่างเหมาะสม สามารถตรวจ configured level และ effective level ของ logger ได้ด้วย
+ตัวอย่าง component ใน package `com.example.orders` ที่เขียน log ระดับ DEBUG หนึ่งครั้งหลังแอปเริ่มทำงาน โดย package นี้ต้องอยู่ในขอบเขต component scan ของแอป:
+
+```java
+package com.example.orders;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.stereotype.Component;
+
+@Component
+public class OrderLogExample implements ApplicationRunner {
+    private static final Logger logger = LoggerFactory.getLogger(OrderLogExample.class);
+
+    @Override
+    public void run(ApplicationArguments args) {
+        logger.debug("Order debug logging is enabled");
+    }
+}
+```
+
+เมื่อรันแอปด้วยการตั้งค่า DEBUG ข้างต้น ควรเห็นข้อความลักษณะนี้ใน console (รูปแบบและเวลาขึ้นอยู่กับ logging configuration):
+
+```text
+DEBUG ... com.example.orders.OrderLogExample : Order debug logging is enabled
+```
+
+ตรวจด้วยว่า logger อื่นยังมีระดับตามที่ตั้งไว้ ถ้าใช้ Spring Boot Actuator และเปิดใช้งาน `loggers` endpoint อย่างเหมาะสม สามารถตรวจ configured level และ effective level ของ logger ได้ด้วย
 
 หากยังไม่เห็น DEBUG ให้ตรวจชื่อ package จริง, JSON ที่ส่งเข้า process, config อื่นที่มี priority สูงกว่า และ logging framework ที่ใช้อยู่ รวมถึงตรวจว่าข้อความที่ทดสอบถูกเรียกจริง
 
