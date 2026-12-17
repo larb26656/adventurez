@@ -1,28 +1,35 @@
 ---
 title: ตั้ง Log Level ของ Spring Boot Package ผ่าน Environment
-description: ตั้ง log level ของ package ใน Spring Boot ผ่าน environment พร้อมตัวอย่างกรณีชื่อ package มี underscore
+description: ตั้ง log level ของ package ใน Spring Boot ผ่าน environment, JVM option หรือ application configuration
 tags: [Spring Boot, Java, Logging]
 publishedAt: "2026-12-17T09:00:00"
 ---
 
 เมื่อต้องการเปิด DEBUG ให้ package บางส่วนใน Spring Boot เราสามารถกำหนด log level ผ่าน environment ตอนเริ่มแอปได้ โดยไม่ต้องแก้ระดับ log ของทั้งระบบ
 
-ปกติเราสามารถใช้ environment variable ที่ขึ้นต้นด้วย `LOGGING_LEVEL_` แต่ถ้าชื่อ package มี underscore การแปลงชื่ออาจทำให้ logger ไม่ตรงกับที่ต้องการ บทความนี้ใช้กรณีดังกล่าวเป็นตัวอย่างและแสดงวิธีตั้งค่าทางเลือก
+ตัวอย่างนี้ใช้ package สมมติ `com.example.orders` และเปิด DEBUG เฉพาะ package นี้ รวมถึง logger ย่อยภายใต้ package ดังกล่าว
 
-ตัวอย่างนี้ใช้ package สมมติ `com.example.order_service` และต้องการเปิด DEBUG เฉพาะ package นี้ รวมถึง logger ย่อยภายใต้ package ดังกล่าว
+## ใช้ environment variable
+
+ตั้ง environment variable ก่อนเริ่มแอป:
 
 ```bash
-LOGGING_LEVEL_COM_EXAMPLE_ORDER_SERVICE=DEBUG
+export LOGGING_LEVEL_COM_EXAMPLE_ORDERS=DEBUG
+java -jar app.jar
 ```
 
-ตัวแปรด้านบนใช้ underscore แทนทั้งจุดคั่นและ underscore ที่เป็นส่วนหนึ่งของชื่อ package จึงไม่ควรสมมติว่าจะระบุ `com.example.order_service` ได้ตรงตามต้องการ วิธีด้านล่างส่งชื่อ logger แบบเต็มแทน
+หรือส่งให้ container ตอนเริ่มทำงาน:
+
+```bash
+docker run --rm -e LOGGING_LEVEL_COM_EXAMPLE_ORDERS=DEBUG my-app:latest
+```
 
 ## ใช้ SPRING_APPLICATION_JSON
 
 กำหนด property ใน JSON โดยคงชื่อ package ตามจริง:
 
 ```bash
-export SPRING_APPLICATION_JSON='{"logging.level.com.example.order_service":"DEBUG"}'
+export SPRING_APPLICATION_JSON='{"logging.level.com.example.orders":"DEBUG"}'
 java -jar app.jar
 ```
 
@@ -30,7 +37,7 @@ java -jar app.jar
 
 ```bash
 docker run --rm \
-  -e 'SPRING_APPLICATION_JSON={"logging.level.com.example.order_service":"DEBUG"}' \
+  -e 'SPRING_APPLICATION_JSON={"logging.level.com.example.orders":"DEBUG"}' \
   my-app:latest
 ```
 
@@ -41,7 +48,7 @@ docker run --rm \
 ถ้าควบคุมคำสั่งเริ่ม Java ได้ ให้ส่งชื่อ property แบบเต็มก่อน `-jar`:
 
 ```bash
-java -Dlogging.level.com.example.order_service=DEBUG -jar app.jar
+java -Dlogging.level.com.example.orders=DEBUG -jar app.jar
 ```
 
 ## ทางเลือก: กำหนด placeholder ใน config
@@ -49,7 +56,7 @@ java -Dlogging.level.com.example.order_service=DEBUG -jar app.jar
 ถ้าแก้ `application.properties` ของแอปได้ ให้เขียนชื่อ logger ไว้ใน config แล้วให้ environment variable กำหนดเฉพาะค่า:
 
 ```properties
-logging.level.com.example.order_service=${APP_ORDER_LOG_LEVEL:INFO}
+logging.level.com.example.orders=${APP_ORDER_LOG_LEVEL:INFO}
 ```
 
 ```bash
@@ -61,7 +68,7 @@ java -jar app.jar
 
 ## ตรวจสอบผล
 
-เพิ่มหรือใช้ log ระดับ DEBUG ใน `com.example.order_service` แล้วตรวจ log หลัง restart ว่ามีข้อความนั้นปรากฏ และ logger อื่นยังมีระดับตามที่ตั้งไว้ ถ้าใช้ Spring Boot Actuator และเปิดใช้งาน `loggers` endpoint อย่างเหมาะสม สามารถตรวจ configured level และ effective level ของ logger ได้ด้วย
+เพิ่มหรือใช้ log ระดับ DEBUG ใน `com.example.orders` แล้วตรวจ log หลัง restart ว่ามีข้อความนั้นปรากฏ และ logger อื่นยังมีระดับตามที่ตั้งไว้ ถ้าใช้ Spring Boot Actuator และเปิดใช้งาน `loggers` endpoint อย่างเหมาะสม สามารถตรวจ configured level และ effective level ของ logger ได้ด้วย
 
 หากยังไม่เห็น DEBUG ให้ตรวจชื่อ package จริง, JSON ที่ส่งเข้า process, config อื่นที่มี priority สูงกว่า และ logging framework ที่ใช้อยู่ รวมถึงตรวจว่าข้อความที่ทดสอบถูกเรียกจริง
 
