@@ -1,11 +1,13 @@
 ---
-title: ตั้ง Spring Boot logging level เมื่อ package มี underscore
-description: ตั้ง log level ของ package ที่มี underscore ผ่าน SPRING_APPLICATION_JSON พร้อมทางเลือก JVM option และ configuration placeholder
+title: ตั้ง Log Level ของ Spring Boot Package ผ่าน Environment
+description: ตั้ง log level ของ package ใน Spring Boot ผ่าน environment พร้อมตัวอย่างกรณีชื่อ package มี underscore
 tags: [Spring Boot, Java, Logging]
 publishedAt: "2026-12-17T09:00:00"
 ---
 
-เมื่อต้องการเปิด DEBUG ให้ package บางส่วนใน Spring Boot เราอาจตั้ง environment variable โดยใช้ชื่อขึ้นต้นด้วย `LOGGING_LEVEL_` แต่ถ้าชื่อ package มี underscore การแปลงชื่อ environment variable อาจทำให้ชื่อ logger ไม่ตรงกับที่ต้องการ
+เมื่อต้องการเปิด DEBUG ให้ package บางส่วนใน Spring Boot เราสามารถกำหนด log level ผ่าน environment ตอนเริ่มแอปได้ โดยไม่ต้องแก้ระดับ log ของทั้งระบบ
+
+ปกติเราสามารถใช้ environment variable ที่ขึ้นต้นด้วย `LOGGING_LEVEL_` แต่ถ้าชื่อ package มี underscore การแปลงชื่ออาจทำให้ logger ไม่ตรงกับที่ต้องการ บทความนี้ใช้กรณีดังกล่าวเป็นตัวอย่างและแสดงวิธีตั้งค่าทางเลือก
 
 ตัวอย่างนี้ใช้ package สมมติ `com.example.order_service` และต้องการเปิด DEBUG เฉพาะ package นี้ รวมถึง logger ย่อยภายใต้ package ดังกล่าว
 
